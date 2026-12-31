@@ -121,14 +121,25 @@ def run_backup():
         try:
             log(f"[INFO] Creating backup {backup_file}")
 
-            subprocess.run([
-                "pg_dump",
-                "--dbname", database_url,
-                "-F", pg_format,
-                "--no-owner",
-                "--no-acl",
-                "-f", backup_file
-            ], check=True)
+            for attempt in range(1, 13):
+                result = subprocess.run([
+                    "pg_dump",
+                    "--dbname", database_url,
+                    "-F", pg_format,
+                    "--no-owner",
+                    "--no-acl",
+                    "-f", backup_file
+                ], capture_output=True, text=True)
+
+                if result.returncode == 0:
+                    break
+
+                if attempt == 12 or "starting up" not in result.stderr:
+                    sys.stderr.write(result.stderr)
+                    raise subprocess.CalledProcessError(result.returncode, "pg_dump")
+
+                log(f"[WARNING] Database is starting up; retrying pg_dump in 10s (attempt {attempt}/12)")
+                time.sleep(10)
 
             if BACKUP_PASSWORD:
                 log("[INFO] Encrypting backup with 7z...")
