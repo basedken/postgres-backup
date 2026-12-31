@@ -91,23 +91,28 @@ def dump_database(database_url, pg_format, backup_file):
                      "R2_ACCESS_KEY", "R2_SECRET_KEY", "BACKUP_PASSWORD"):
             env.pop(name, None)
         env.update(PGSERVICE="backup", PGSERVICEFILE=service.name)
-        try:
-            result = subprocess.run(
-                ["pg_dump", "--no-password", "-F", pg_format, "--no-owner",
-                 "--no-acl", "-f", backup_file],
-                env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                timeout=PG_DUMP_TIMEOUT_SECONDS or None,
-                check=False,
-            )
-        except subprocess.TimeoutExpired:
-            raise RuntimeError(
-                f"pg_dump timed out after {PG_DUMP_TIMEOUT_SECONDS} seconds. "
-                "Check database connectivity and PG_DUMP_TIMEOUT_SECONDS."
-            ) from None
-        except (OSError, subprocess.SubprocessError, ValueError):
-            raise RuntimeError("Could not execute pg_dump.") from None
-        if result.returncode:
-            raise RuntimeError(f"pg_dump failed with exit code {result.returncode}.")
+        for attempt in range(1, 13):
+            try:
+                result = subprocess.run(
+                    ["pg_dump", "--no-password", "-F", pg_format, "--no-owner",
+                     "--no-acl", "-f", backup_file],
+                    env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
+                    timeout=PG_DUMP_TIMEOUT_SECONDS or None,
+                    check=False,
+                )
+            except subprocess.TimeoutExpired:
+                raise RuntimeError(
+                    f"pg_dump timed out after {PG_DUMP_TIMEOUT_SECONDS} seconds. "
+                    "Check database connectivity and PG_DUMP_TIMEOUT_SECONDS."
+                ) from None
+            except (OSError, subprocess.SubprocessError, ValueError):
+                raise RuntimeError("Could not execute pg_dump.") from None
+            if result.returncode == 0:
+                break
+            if attempt == 12 or "starting up" not in (result.stderr or ""):
+                raise RuntimeError(f"pg_dump failed with exit code {result.returncode}.")
+            log(f"[WARNING] Database is starting up; retrying pg_dump in 10s (attempt {attempt}/12)")
+            time.sleep(10)
     finally:
         os.unlink(service.name)
 
